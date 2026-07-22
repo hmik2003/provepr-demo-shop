@@ -20,11 +20,18 @@ def _product_row(row: sqlite3.Row) -> dict:
 
 
 @router.get("")
-def list_products(request: Request) -> list[dict]:
+def list_products(request: Request, category: str | None = None) -> list[dict]:
     conn: sqlite3.Connection = request.app.state.db
-    rows = conn.execute(
-        "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
-    ).fetchall()
+    if category is not None:
+        rows = conn.execute(
+            "SELECT id, name, price_cents, stock, category FROM products "
+            "WHERE category = ? ORDER BY id",
+            (category,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
+        ).fetchall()
     return [_product_row(r) for r in rows]
 
 
