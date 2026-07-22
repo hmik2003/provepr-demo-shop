@@ -5,6 +5,7 @@ from app.cart import router as cart_router
 from app.catalog import router as catalog_router
 from app.checkout import router as checkout_router
 from app.db import connect, init_db
+from app.orders import router as orders_router
 from app.seed import seed_if_empty
 
 @asynccontextmanager
@@ -17,6 +18,7 @@ app = FastAPI(title='provepr-demo-shop', version='0.1.0', lifespan=lifespan)
 app.include_router(catalog_router)
 app.include_router(cart_router)
 app.include_router(checkout_router)
+app.include_router(orders_router)
 
 @app.get('/health')
 def health():
