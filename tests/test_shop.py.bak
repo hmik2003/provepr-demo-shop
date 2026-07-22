@@ -1,0 +1,56 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_health():
+    with TestClient(app) as client:
+        r = client.get("/health")
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+
+def test_catalog_list_and_get():
+    with TestClient(app) as client:
+        r = client.get("/api/products")
+        assert r.status_code == 200
+        products = r.json()
+        assert len(products) >= 8
+        pid = products[0]["id"]
+        one = client.get(f"/api/products/{pid}")
+        assert one.status_code == 200
+        assert one.json()["id"] == pid
+        missing = client.get("/api/products/999999")
+        assert missing.status_code == 404
+
+
+def test_cart_and_checkout_flow():
+    with TestClient(app) as client:
+        products = client.get("/api/products").json()
+        pid = products[0]["id"]
+        add = client.post("/api/cart/items", json={"product_id": pid, "quantity": 1})
+        assert add.status_code == 200
+        cart_id = add.json()["cart_id"]
+        cart = client.get("/api/cart", headers={"X-Cart-Id": cart_id})
+        assert cart.json()["total_cents"] > 0
+        order = client.post(
+            "/api/checkout",
+            headers={"X-Cart-Id": cart_id},
+            json={
+                "customer_email": "buyer@example.com",
+                "shipping_address": {
+                    "line1": "1 Test St",
+                    "city": "Karachi",
+                    "country": "PK",
+                },
+                "coupon_code": "SAVE10",
+            },
+        )
+        assert order.status_code == 201
+        body = order.json()
+        assert body["status"] == "pending"
+        assert body["discount_cents"] > 0
+        oid = body["id"]
+        paid = client.post(f"/api/orders/{oid}/status", json={"status": "paid"})
+        assert paid.status_code == 200
+        assert paid.json()["status"] == "paid"
