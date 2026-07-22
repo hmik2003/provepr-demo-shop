@@ -1,4 +1,4 @@
-﻿"""provepr-demo-shop FastAPI entrypoint (base)."""
+﻿"""provepr-demo-shop FastAPI entrypoint."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.catalog import router as catalog_router
 from app.db import connect, init_db
 from app.seed import seed_if_empty
 
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="provepr-demo-shop", version="0.1.0", lifespan=lifespan)
+app.include_router(catalog_router)
 
 
 @app.get("/health")
