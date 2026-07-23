@@ -21,6 +21,7 @@ jobs:
         with:
           repository: hmik2003/ProvePR
           path: .provepr
+          ref: master
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -39,13 +40,62 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BRANCH: ${{ github.head_ref }}
         run: |
-          KEY=$(PYTHONPATH=.provepr/src python -c "import os; from provepr.jira_key import extract_jira_key; print(extract_jira_key(os.environ.get('PR_TITLE'), os.environ.get('PR_BRANCH'), os.environ.get('PR_BODY')) or '')")
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-          if [ -z "$KEY" ]; then
-            echo "No Jira key — skipping"
+          EVAL=$(PYTHONPATH=.provepr/src python - <<'PY'
+          import os
+          from provepr.jira_key import extract_jira_key, primary_jira_key_from_title
+          title = os.environ.get("PR_TITLE") or ""
+          branch = os.environ.get("PR_BRANCH") or ""
+          body = os.environ.get("PR_BODY") or ""
+          primary, title_keys = primary_jira_key_from_title(title)
+          if len(title_keys) > 1:
+              print(f"SKIP|multiple|{','.join(title_keys)}")
+          elif primary:
+              print(f"OK|{primary}|title")
+          else:
+              fallback = extract_jira_key(None, branch, body) or ""
+              if fallback:
+                  print(f"OK|{fallback}|fallback")
+              else:
+                  print("SKIP|none|")
+          PY
+          )
+          STATUS=$(echo "$EVAL" | cut -d'|' -f1)
+          KEY=$(echo "$EVAL" | cut -d'|' -f2)
+          SRC=$(echo "$EVAL" | cut -d'|' -f3)
+          if [ "$STATUS" = "OK" ] && [ -n "$KEY" ]; then
+            echo "key=$KEY" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=" >> "$GITHUB_OUTPUT"
+            echo "skip_detail=" >> "$GITHUB_OUTPUT"
+            echo "Found Jira key: $KEY ($SRC)"
           else
-            echo "Found $KEY"
+            echo "key=" >> "$GITHUB_OUTPUT"
+            if [ "$KEY" = "multiple" ]; then
+              echo "skip_reason=multiple" >> "$GITHUB_OUTPUT"
+              echo "skip_detail=$SRC" >> "$GITHUB_OUTPUT"
+              echo "Multiple Jira keys — skipping review."
+            else
+              echo "skip_reason=none" >> "$GITHUB_OUTPUT"
+              echo "skip_detail=" >> "$GITHUB_OUTPUT"
+              echo "No Jira key — skipping review (safe)."
+            fi
           fi
+
+      - name: Notify QA — review skipped
+        if: steps.jira.outputs.key == ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_DM_USER_ID: ${{ secrets.SLACK_DM_USER_ID }}
+          PYTHONPATH: src
+        working-directory: .provepr
+        run: |
+          python -m provepr skip-notify \
+            --repo "${{ github.repository }}" \
+            --pr "${{ github.event.pull_request.number }}" \
+            --reason "${{ steps.jira.outputs.skip_reason }}" \
+            --detail "${{ steps.jira.outputs.skip_detail }}" \
+            --title "${{ github.event.pull_request.title }}" \
+            --pr-url "${{ github.event.pull_request.html_url }}"
 
       - name: Run ProvePR review + publish
         if: steps.jira.outputs.key != ''
