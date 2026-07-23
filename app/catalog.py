@@ -1,12 +1,17 @@
-"""PROV-1: product catalog routes."""
+"""PROV-1 / PROV-10: product catalog routes (list, get, optional price sort)."""
 
 from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 router = APIRouter(prefix="/api/products", tags=["catalog"])
+
+_VALID_SORT = {
+    "price_asc": "price_cents ASC, id ASC",
+    "price_desc": "price_cents DESC, id ASC",
+}
 
 
 def _product_row(row: sqlite3.Row) -> dict:
@@ -20,10 +25,23 @@ def _product_row(row: sqlite3.Row) -> dict:
 
 
 @router.get("")
-def list_products(request: Request) -> list[dict]:
+def list_products(
+    request: Request,
+    sort: str | None = Query(default=None),
+) -> list[dict]:
+    """PROV-10: optional sort=price_asc|price_desc; default order by id."""
+    order_sql = "id ASC"
+    if sort is not None:
+        if sort not in _VALID_SORT:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid sort. Use price_asc or price_desc.",
+            )
+        order_sql = _VALID_SORT[sort]
+
     conn: sqlite3.Connection = request.app.state.db
     rows = conn.execute(
-        "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
+        f"SELECT id, name, price_cents, stock, category FROM products ORDER BY {order_sql}"
     ).fetchall()
     return [_product_row(r) for r in rows]
 
