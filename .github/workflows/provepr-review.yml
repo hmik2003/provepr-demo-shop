@@ -57,7 +57,9 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_DM_USER_ID: ${{ secrets.SLACK_DM_USER_ID }}
-          PYTHONPATH: .provepr/src
+          PYTHONPATH: src
+          HERMES_ENABLE_PROJECT_PLUGINS: "1"
+        working-directory: .provepr
         run: |
           python -m provepr review --yes --post \
             --repo "${{ github.repository }}" \
