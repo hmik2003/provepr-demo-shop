@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/cart", tags=["cart"])
 
+INSUFFICIENT_STOCK = "Insufficient stock for requested quantity"
+
 
 class AddItem(BaseModel):
     product_id: int
@@ -18,6 +20,12 @@ class AddItem(BaseModel):
 
 class SetQty(BaseModel):
     quantity: int = Field(ge=0)
+
+
+def _assert_sufficient_stock(requested: int, available: int) -> None:
+    """Reject cart mutations that would exceed available inventory."""
+    if requested > available:
+        raise HTTPException(status_code=409, detail=INSUFFICIENT_STOCK)
 
 
 def _ensure_cart(conn: sqlite3.Connection, cart_id: str | None) -> str:
@@ -89,8 +97,8 @@ def add_item(
         (cart_id, body.product_id),
     ).fetchone()
     new_qty = body.quantity + (existing["quantity"] if existing else 0)
-    if new_qty > product["stock"]:
-        raise HTTPException(status_code=409, detail="Not enough stock for requested quantity")
+    # stock == 0 or qty > available -> 409, never silently add
+    _assert_sufficient_stock(new_qty, product["stock"])
 
     if existing:
         conn.execute(
@@ -132,8 +140,7 @@ def set_quantity(
             (x_cart_id, product_id),
         )
     else:
-        if body.quantity > product["stock"]:
-            raise HTTPException(status_code=409, detail="Not enough stock for requested quantity")
+        _assert_sufficient_stock(body.quantity, product["stock"])
         existing = conn.execute(
             "SELECT quantity FROM cart_items WHERE cart_id = ? AND product_id = ?",
             (x_cart_id, product_id),
