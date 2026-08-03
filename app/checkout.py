@@ -1,4 +1,4 @@
-"""PROV-3: checkout with stock reservation (coupons come in PROV-5)."""
+"""PROV-3: checkout with stock reservation; PROV-5 adds optional coupon_code."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ class Address(BaseModel):
 class CheckoutBody(BaseModel):
     customer_email: EmailStr
     shipping_address: Address
+    coupon_code: str | None = None
 
 
 def _order_payload(conn: sqlite3.Connection, order_id: int) -> dict:
@@ -88,18 +89,39 @@ def checkout(
                 )
 
         subtotal = sum(l["price_cents"] * l["quantity"] for l in lines)
-        total = subtotal
+        discount = 0
+        applied_code: str | None = None
+        if body.coupon_code:
+            coupon = conn.execute(
+                "SELECT * FROM coupons WHERE upper(code) = upper(?)",
+                (body.coupon_code.strip(),),
+            ).fetchone()
+            if not coupon or not coupon["active"]:
+                raise HTTPException(status_code=400, detail="Invalid coupon")
+            max_r = coupon["max_redemptions"]
+            if max_r is not None and coupon["redemption_count"] >= max_r:
+                raise HTTPException(status_code=409, detail="Coupon exhausted")
+            discount = (subtotal * int(coupon["percent_off"])) // 100
+            applied_code = coupon["code"]
+            conn.execute(
+                "UPDATE coupons SET redemption_count = redemption_count + 1 WHERE code = ?",
+                (applied_code,),
+            )
+
+        total = max(subtotal - discount, 0)
         cur = conn.execute(
             """
             INSERT INTO orders (
                 customer_email, status, subtotal_cents, discount_cents, total_cents,
                 coupon_code, shipping_line1, shipping_city, shipping_country
-            ) VALUES (?, 'pending', ?, 0, ?, NULL, ?, ?, ?)
+            ) VALUES (?, 'pending', ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(body.customer_email),
                 subtotal,
+                discount,
                 total,
+                applied_code,
                 body.shipping_address.line1,
                 body.shipping_address.city,
                 body.shipping_address.country,
