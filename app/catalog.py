@@ -22,9 +22,22 @@ def _product_row(row: sqlite3.Row) -> dict:
 @router.get("")
 def list_products(request: Request) -> list[dict]:
     conn: sqlite3.Connection = request.app.state.db
-    rows = conn.execute(
-        "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
-    ).fetchall()
+    raw_limit = request.query_params.get("limit")
+    limit: int | None = None
+    if raw_limit is not None and raw_limit != "":
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="limit must be a positive integer")
+        if limit < 1:
+            raise HTTPException(status_code=400, detail="limit must be a positive integer")
+
+    sql = "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
+    params: tuple[object, ...] = ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        params = (limit,)
+    rows = conn.execute(sql, params).fetchall()
     return [_product_row(r) for r in rows]
 
 

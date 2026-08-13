@@ -19,3 +19,4 @@ uvicorn app.main:app --reload --port 8090
 - PROV-3 Checkout + stock reservation
 - PROV-4 Orders + status transitions
 - PROV-5 Coupons
+- PROV-18 Optional `limit` on `GET /api/products` (positive integer; omit = full list)
