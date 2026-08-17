@@ -22,6 +22,15 @@ def _product_row(row: sqlite3.Row) -> dict:
 @router.get("")
 def list_products(request: Request) -> list[dict]:
     conn: sqlite3.Connection = request.app.state.db
+    raw_sort = request.query_params.get("sort")
+    order_by = "id"
+    if raw_sort is not None and raw_sort != "":
+        normalized = raw_sort.strip().lower()
+        if normalized == "name":
+            order_by = "name"
+        else:
+            raise HTTPException(status_code=400, detail="sort must be name")
+
     raw_limit = request.query_params.get("limit")
     limit: int | None = None
     if raw_limit is not None and raw_limit != "":
@@ -32,7 +41,7 @@ def list_products(request: Request) -> list[dict]:
         if limit < 1:
             raise HTTPException(status_code=400, detail="limit must be a positive integer")
 
-    sql = "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
+    sql = f"SELECT id, name, price_cents, stock, category FROM products ORDER BY {order_by}"
     params: tuple[object, ...] = ()
     if limit is not None:
         sql += " LIMIT ?"
