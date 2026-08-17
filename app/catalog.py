@@ -22,6 +22,19 @@ def _product_row(row: sqlite3.Row) -> dict:
 @router.get("")
 def list_products(request: Request) -> list[dict]:
     conn: sqlite3.Connection = request.app.state.db
+    raw_in_stock = request.query_params.get("in_stock")
+    in_stock: bool | None = None
+    if raw_in_stock is not None and raw_in_stock != "":
+        normalized = raw_in_stock.strip().lower()
+        if normalized == "true":
+            in_stock = True
+        elif normalized == "false":
+            in_stock = False
+        else:
+            raise HTTPException(
+                status_code=400, detail="in_stock must be true or false"
+            )
+
     raw_limit = request.query_params.get("limit")
     limit: int | None = None
     if raw_limit is not None and raw_limit != "":
@@ -32,12 +45,20 @@ def list_products(request: Request) -> list[dict]:
         if limit < 1:
             raise HTTPException(status_code=400, detail="limit must be a positive integer")
 
-    sql = "SELECT id, name, price_cents, stock, category FROM products ORDER BY id"
-    params: tuple[object, ...] = ()
+    sql = "SELECT id, name, price_cents, stock, category FROM products"
+    clauses: list[str] = []
+    params: list[object] = []
+    if in_stock is True:
+        clauses.append("stock > 0")
+    elif in_stock is False:
+        clauses.append("stock = 0")
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY id"
     if limit is not None:
         sql += " LIMIT ?"
-        params = (limit,)
-    rows = conn.execute(sql, params).fetchall()
+        params.append(limit)
+    rows = conn.execute(sql, tuple(params)).fetchall()
     return [_product_row(r) for r in rows]
 
 
