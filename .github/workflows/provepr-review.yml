@@ -1,4 +1,4 @@
-name: ProvePR review
+name: KodiQA review (Cloud Run)
 
 on:
   pull_request:
@@ -7,119 +7,39 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 jobs:
-  review:
+  kodiqa:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout shop
-        uses: actions/checkout@v4
-
-      - name: Checkout ProvePR tool
-        uses: actions/checkout@v4
-        with:
-          repository: hmik2003/ProvePR
-          path: .provepr
-          ref: master
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install ProvePR deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r .provepr/requirements.txt
-
-      - name: Mint KodiQA GitHub App token
-        id: kodiqa
-        continue-on-error: true
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.KODIQA_APP_ID }}
-          private-key: ${{ secrets.KODIQA_APP_PRIVATE_KEY }}
-
-      - name: Extract Jira key
-        id: jira
+      - name: Call ProvePR /v1/pr-hook
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BRANCH: ${{ github.head_ref }}
+          PROVEPR_URL: ${{ secrets.PROVEPR_URL }}
+          PROVEPR_TRIGGER_SECRET: ${{ secrets.PROVEPR_TRIGGER_SECRET }}
         run: |
-          EVAL=$(PYTHONPATH=.provepr/src python - <<'PY'
-          import os
-          from provepr.jira_key import extract_jira_key, primary_jira_key_from_title
-          title = os.environ.get("PR_TITLE") or ""
-          branch = os.environ.get("PR_BRANCH") or ""
-          body = os.environ.get("PR_BODY") or ""
-          primary, title_keys = primary_jira_key_from_title(title)
-          if len(title_keys) > 1:
-              print(f"SKIP|multiple|{','.join(title_keys)}")
-          elif primary:
-              print(f"OK|{primary}|title")
-          else:
-              fallback = extract_jira_key(None, branch, body) or ""
-              if fallback:
-                  print(f"OK|{fallback}|fallback")
-              else:
-                  print("SKIP|none|")
-          PY
-          )
-          STATUS=$(echo "$EVAL" | cut -d'|' -f1)
-          KEY=$(echo "$EVAL" | cut -d'|' -f2)
-          SRC=$(echo "$EVAL" | cut -d'|' -f3)
-          if [ "$STATUS" = "OK" ] && [ -n "$KEY" ]; then
-            echo "key=$KEY" >> "$GITHUB_OUTPUT"
-            echo "skip_reason=" >> "$GITHUB_OUTPUT"
-            echo "skip_detail=" >> "$GITHUB_OUTPUT"
-            echo "Found Jira key: $KEY ($SRC)"
-          else
-            echo "key=" >> "$GITHUB_OUTPUT"
-            if [ "$KEY" = "multiple" ]; then
-              echo "skip_reason=multiple" >> "$GITHUB_OUTPUT"
-              echo "skip_detail=$SRC" >> "$GITHUB_OUTPUT"
-              echo "Multiple Jira keys — skipping review."
-            else
-              echo "skip_reason=none" >> "$GITHUB_OUTPUT"
-              echo "skip_detail=" >> "$GITHUB_OUTPUT"
-              echo "No Jira key — skipping review (safe)."
-            fi
+          set -euo pipefail
+          if [ -z "${PROVEPR_URL:-}" ] || [ -z "${PROVEPR_TRIGGER_SECRET:-}" ]; then
+            echo "Missing PROVEPR_URL or PROVEPR_TRIGGER_SECRET"
+            exit 1
           fi
-
-      - name: Notify QA — review skipped
-        if: steps.jira.outputs.key == ''
-        env:
-          GITHUB_TOKEN: ${{ steps.kodiqa.outputs.token || secrets.GITHUB_TOKEN }}
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          SLACK_DM_USER_ID: ${{ secrets.SLACK_DM_USER_ID }}
-          PYTHONPATH: src
-        working-directory: .provepr
-        run: |
-          python -m provepr skip-notify \
-            --repo "${{ github.repository }}" \
-            --pr "${{ github.event.pull_request.number }}" \
-            --reason "${{ steps.jira.outputs.skip_reason }}" \
-            --detail "${{ steps.jira.outputs.skip_detail }}" \
-            --title "${{ github.event.pull_request.title }}" \
-            --pr-url "${{ github.event.pull_request.html_url }}"
-
-      - name: Run KodiQA review + publish
-        if: steps.jira.outputs.key != ''
-        env:
-          GITHUB_TOKEN: ${{ steps.kodiqa.outputs.token || secrets.GITHUB_TOKEN }}
-          JIRA_SERVER_URL: ${{ secrets.JIRA_SERVER_URL }}
-          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
-          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
-          SLACK_DM_USER_ID: ${{ secrets.SLACK_DM_USER_ID }}
-          PYTHONPATH: src
-          HERMES_ENABLE_PROJECT_PLUGINS: "1"
-        working-directory: .provepr
-        run: |
-          python -m provepr review --yes --post \
-            --repo "${{ github.repository }}" \
-            --pr "${{ github.event.pull_request.number }}" \
-            --ticket "${{ steps.jira.outputs.key }}"
+          BODY=$(jq -n \
+            --arg repo "${{ github.repository }}" \
+            --argjson pr "${{ github.event.pull_request.number }}" \
+            --arg title "${{ github.event.pull_request.title }}" \
+            --arg body "${{ github.event.pull_request.body }}" \
+            --arg branch "${{ github.head_ref }}" \
+            --arg pr_url "${{ github.event.pull_request.html_url }}" \
+            '{repo:$repo, pr:$pr, title:$title, body:$body, branch:$branch, pr_url:$pr_url, post:true}')
+          curl -sS -f -X POST "${PROVEPR_URL%/}/v1/pr-hook" \
+            -H "Authorization: Bearer ${PROVEPR_TRIGGER_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d "$BODY" | tee /tmp/kodiqa-response.json
+          echo
+          python - <<'PY'
+          import json, sys
+          data = json.load(open("/tmp/kodiqa-response.json"))
+          print("action=", data.get("action"), "ticket=", data.get("ticket_key"), "ok=", data.get("ok"))
+          if not data.get("ok"):
+              sys.exit(1)
+          PY
