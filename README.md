@@ -20,3 +20,6 @@ uvicorn app.main:app --reload --port 8090
 - PROV-4 Orders + status transitions
 - PROV-5 Coupons
 - PROV-18 Optional `limit` on `GET /api/products` (positive integer; omit = full list)
+
+<!-- KodiQA Cloud Run Action smoke 2026-08-17T11:58:20.1648938+05:00 -->
+
