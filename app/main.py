@@ -20,4 +20,4 @@ app.include_router(checkout_router)
 
 @app.get('/health')
 def health():
-    return {'status': 'ok', 'service': 'provepr-demo-shop'}
+    return {'status': 'ok', 'service': 'provepr-demo-shop', 'version': '0.1.0'}
